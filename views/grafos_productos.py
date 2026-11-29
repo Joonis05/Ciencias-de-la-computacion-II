@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+import tkinter as tk
 import customtkinter as ctk
 
 from views.base_view import BaseView
@@ -30,6 +31,14 @@ class GrafosProductosView(BaseView):
         self._redraw()
 
     def _build_ui(self):
+        # Replace default content with a scrollable frame
+        self.content.pack_forget()
+        self.content.destroy()
+        self.content = ctk.CTkScrollableFrame(
+            self, fg_color="transparent", corner_radius=0,
+        )
+        self.content.pack(fill="both", expand=True, padx=20, pady=(5, 20))
+
         self.add_title("Conectividad y Separabilidad")
         self.add_subtitle(
             "Construye los grafos A y B y aplica productos y composición."
@@ -79,8 +88,9 @@ class GrafosProductosView(BaseView):
         ctk.CTkButton(row4, text="Guardar", width=90, command=self._save).pack(side="right", padx=(6, 0))
         ctk.CTkButton(row4, text="Cargar", width=90, command=self._load).pack(side="right")
 
-        body = ctk.CTkFrame(self.content, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        body = ctk.CTkFrame(self.content, fg_color="transparent", height=180)
+        body.pack(fill="x", padx=10, pady=(0, 10))
+        body.pack_propagate(False)
 
         control = ctk.CTkFrame(body, corner_radius=12, fg_color=("gray92", "gray17"), border_width=2, border_color=("gray78", "gray30"))
         control.pack(side="left", fill="y", padx=(0, 5))
@@ -100,15 +110,18 @@ class GrafosProductosView(BaseView):
         self._steps_box.configure(state="disabled")
 
         graphs = ctk.CTkFrame(self.content, corner_radius=12, fg_color=("gray96", "gray14"), border_width=2, border_color=("gray78", "gray30"))
-        graphs.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        top = ctk.CTkFrame(graphs, fg_color="transparent")
-        top.pack(fill="both", expand=True, padx=8, pady=8)
+        graphs.pack(fill="x", padx=10, pady=(0, 10))
+        top = ctk.CTkFrame(graphs, fg_color="transparent", height=280)
+        top.pack(fill="x", padx=8, pady=8)
+        top.pack_propagate(False)
         self._frame_a, self._canvas_a = self._make_graph_panel(top, "Grafo A")
         self._frame_a.pack(side="left", fill="both", expand=True, padx=(0, 4))
         self._frame_b, self._canvas_b = self._make_graph_panel(top, "Grafo B")
         self._frame_b.pack(side="left", fill="both", expand=True, padx=(4, 0))
         self._frame_r, self._canvas_r = self._make_graph_panel(graphs, "Resultado")
-        self._frame_r.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self._frame_r.pack(fill="x", padx=8, pady=(0, 8))
+        # Give result canvas a generous fixed height
+        self._canvas_r.configure(height=500)
 
         for canvas in (self._canvas_a, self._canvas_b, self._canvas_r):
             canvas.bind("<Configure>", lambda _e: self._redraw())
@@ -137,6 +150,44 @@ class GrafosProductosView(BaseView):
             padx=6,
             pady=(0, 6),
         )
+        return frame, canvas
+
+    def _make_result_panel(self, parent, title):
+        """Panel for the result graph with scroll support."""
+        frame = ctk.CTkFrame(
+            parent,
+            corner_radius=10,
+            fg_color=("white", "gray13"),
+            border_width=1,
+            border_color=("gray78", "gray30"),
+        )
+        ctk.CTkLabel(
+            frame,
+            text=title,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color="#B91C1C",
+        ).pack(pady=(7, 3))
+        # Container for canvas + scrollbars
+        container = ctk.CTkFrame(frame, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        container.grid_rowconfigure(0, weight=1)
+        container.grid_columnconfigure(0, weight=1)
+        canvas = ctk.CTkCanvas(
+            container,
+            highlightthickness=0,
+            bg="#F7F7F7",
+        )
+        h_scroll = tk.Scrollbar(container, orient="horizontal", command=canvas.xview)
+        v_scroll = tk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        canvas.configure(xscrollcommand=h_scroll.set, yscrollcommand=v_scroll.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        v_scroll.grid(row=0, column=1, sticky="ns")
+        h_scroll.grid(row=1, column=0, sticky="ew")
+        # Bind mousewheel for scrolling
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        canvas.bind("<Shift-MouseWheel>", lambda e: canvas.xview_scroll(int(-1 * (e.delta / 120)), "units"))
         return frame, canvas
 
     def _change_graph(self, value):
@@ -273,7 +324,10 @@ class GrafosProductosView(BaseView):
     def _redraw(self):
         self._draw_graph(self._canvas_a, self._grafos["A"], "#647cff")
         self._draw_graph(self._canvas_b, self._grafos["B"], "#4cc9f0")
-        self._draw_graph(self._canvas_r, self._resultado, "#7c5cff")
+        self._redraw_result()
+
+    def _redraw_result(self):
+        self._draw_result_graph(self._canvas_r, self._resultado, "#7c5cff")
 
     def _draw_graph(self, canvas, graph, node_color):
         canvas.delete("all")
@@ -327,6 +381,91 @@ class GrafosProductosView(BaseView):
         for name,(x,y) in positions.items():
             canvas.create_oval(x-radius,y-radius,x+radius,y+radius,fill=node_color,outline="#1f2937",width=2)
             canvas.create_text(x,y,text=name,font=("Arial",8,"bold"),fill="white")
+
+    def _draw_result_graph(self, canvas, graph, node_color):
+        """Draw the result graph with auto-sized scroll region."""
+        canvas.delete("all")
+        if graph is None or not graph.vertices:
+            canvas.configure(scrollregion=(0, 0, 1, 1))
+            cw = max(140, canvas.winfo_width() / 2)
+            ch = max(70, canvas.winfo_height() / 2)
+            canvas.create_text(cw, ch, text="Sin datos",
+                               font=("Arial", 12), fill="#777777")
+            return
+
+        n = len(graph.vertices)
+        vis_w = max(300, canvas.winfo_width())
+        vis_h = max(220, canvas.winfo_height())
+
+        # Calculate required dimensions based on vertex count
+        if n <= 8:
+            need_w, need_h = vis_w, vis_h
+        else:
+            cols = math.ceil(math.sqrt(n))
+            rows = math.ceil(n / cols)
+            cell = 100  # space per node
+            need_w = max(vis_w, cols * cell + 80)
+            need_h = max(vis_h, rows * cell + 70)
+
+        radius = 18
+        positions = self._layout(graph.vertices, need_w, need_h)
+
+        # Draw edges
+        for edge in graph.aristas:
+            p1, p2 = positions.get(edge.desde), positions.get(edge.hasta)
+            if not p1 or not p2:
+                continue
+            x1, y1 = p1; x2, y2 = p2
+            if edge.desde == edge.hasta:
+                loop_r = radius * 1.45
+                x1_loop = x1 - loop_r
+                y1_loop = y1 - loop_r * 2.2
+                x2_loop = x1 + loop_r
+                y2_loop = y1 + radius * 0.15
+                canvas.create_arc(
+                    x1_loop, y1_loop, x2_loop, y2_loop,
+                    start=25, extent=310, style="arc",
+                    outline="#596579", width=2,
+                )
+                if edge.dirigida:
+                    arrow_x = x1 + loop_r * 0.91
+                    arrow_y = y1 - loop_r * 0.65
+                    canvas.create_line(
+                        arrow_x - 12, arrow_y - 5,
+                        arrow_x, arrow_y,
+                        fill="#596579", width=2, arrow="last",
+                    )
+                if edge.peso:
+                    canvas.create_text(
+                        x1, y1 - loop_r * 1.55,
+                        text=str(edge.peso),
+                        font=("Arial", 8, "bold"), fill="#374151",
+                    )
+                continue
+            dx, dy = x2 - x1, y2 - y1
+            dist = max(1.0, math.hypot(dx, dy))
+            ux, uy = dx / dist, dy / dist
+            sx, sy = x1 + ux * radius, y1 + uy * radius
+            ex, ey = x2 - ux * radius, y2 - uy * radius
+            canvas.create_line(sx, sy, ex, ey, fill="#596579", width=2,
+                               arrow="last" if edge.dirigida else "none")
+            if edge.peso:
+                canvas.create_text(
+                    (sx + ex) / 2, (sy + ey) / 2 - 8,
+                    text=str(edge.peso),
+                    font=("Arial", 8, "bold"), fill="#374151",
+                )
+
+        # Draw nodes
+        for name, (x, y) in positions.items():
+            canvas.create_oval(x - radius, y - radius,
+                               x + radius, y + radius,
+                               fill=node_color, outline="#1f2937", width=2)
+            canvas.create_text(x, y, text=name,
+                               font=("Arial", 8, "bold"), fill="white")
+
+        # Update scroll region to cover all content
+        canvas.configure(scrollregion=(0, 0, need_w, need_h))
 
     @staticmethod
     def _layout(vertices, width, height):
