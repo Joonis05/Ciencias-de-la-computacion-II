@@ -22,6 +22,7 @@ class BusquedaDinamicaExternaView(BaseView):
         )
         self._max_records = 0
         self._num_cols = _INITIAL_COLS
+        self._cols_history = []
         self._structure_created = False
         self._cubetas = {c: [] for c in range(_INITIAL_COLS)}
         self._cubeta_heights = {c: _INITIAL_ROW_HEIGHT for c in range(_INITIAL_COLS)}
@@ -35,7 +36,7 @@ class BusquedaDinamicaExternaView(BaseView):
 
     def _build_ui(self):
         self.add_title("Búsqueda Externa Dinámica")
-        self.add_subtitle("Función hash (clave % cubetas). Expansión vertical por cubeta y horizontal al 75% de ocupación.")
+        self.add_subtitle("Función hash (clave % cubetas). Expansión y reducción vertical por cubeta y horizontal según ocupación.")
 
         config = ctk.CTkFrame(
             self.content,
@@ -300,7 +301,7 @@ class BusquedaDinamicaExternaView(BaseView):
 
     def _check_and_expand_horizontal(self):
         """Si la ocupación supera el 75% de la capacidad base (num_cols * 2),
-        duplica el número de columnas (cubetas) al doble de la actual (2 -> 4 -> 8...)
+        duplica o incrementa el número de columnas (cubetas) según el modo
         y recalcula la posición de todas las claves con (clave % num_cols)."""
         all_keys = self._get_all_inserted_keys()
         total_slots = self._total_slots_capacity()
@@ -309,6 +310,7 @@ class BusquedaDinamicaExternaView(BaseView):
 
         expanded = False
         if needs_expansion:
+            self._cols_history.append(self._num_cols)
             if self._expansion_mode_var.get() == "Parcial":
                 if (self._num_cols & (self._num_cols - 1)) == 0:
                     self._num_cols += self._num_cols // 2
@@ -327,6 +329,42 @@ class BusquedaDinamicaExternaView(BaseView):
                     self._cubeta_heights[c] = len(self._cubetas[c])
         return expanded
 
+    def _check_and_reduce_horizontal(self):
+        """Si la ocupación permite reducir cubetas sin que la nueva ocupación supere el 70%,
+        reduce la estructura en orden inverso y recalcula la posición de todas las claves con (clave % num_cols)."""
+        reduced = False
+        while self._num_cols > _INITIAL_COLS:
+            if self._cols_history:
+                cand_cols = self._cols_history[-1]
+            else:
+                if self._expansion_mode_var.get() == "Parcial":
+                    cand_cols = max(_INITIAL_COLS, int(self._num_cols / 1.5))
+                else:
+                    cand_cols = max(_INITIAL_COLS, self._num_cols // 2)
+
+            if cand_cols < _INITIAL_COLS or cand_cols >= self._num_cols:
+                break
+
+            all_keys = self._get_all_inserted_keys()
+            cand_capacity = cand_cols * _INITIAL_ROW_HEIGHT
+            # Reducir únicamente si en la nueva estructura la ocupación no superará el 70%
+            if cand_capacity > 0 and (len(all_keys) / cand_capacity) <= 0.70:
+                if self._cols_history:
+                    self._cols_history.pop()
+                self._num_cols = cand_cols
+                reduced = True
+                # Reorganizar todas las claves existentes recalculando (clave % num_cols)
+                self._cubetas = {c: [] for c in range(self._num_cols)}
+                self._cubeta_heights = {c: _INITIAL_ROW_HEIGHT for c in range(self._num_cols)}
+                for k in all_keys:
+                    c = k % self._num_cols
+                    self._cubetas[c].append(k)
+                    if len(self._cubetas[c]) > self._cubeta_heights[c]:
+                        self._cubeta_heights[c] = len(self._cubetas[c])
+            else:
+                break
+        return reduced
+
     def _on_generate_structure(self):
         if self._is_animating:
             return
@@ -336,6 +374,7 @@ class BusquedaDinamicaExternaView(BaseView):
         _, size, _, _ = cfg
         self._max_records = size
         self._num_cols = _INITIAL_COLS
+        self._cols_history = []
         self._cubetas = {c: [] for c in range(_INITIAL_COLS)}
         self._cubeta_heights = {c: _INITIAL_ROW_HEIGHT for c in range(_INITIAL_COLS)}
         self._structure_created = True
@@ -449,6 +488,7 @@ class BusquedaDinamicaExternaView(BaseView):
         self._on_reset_search()
         self._max_records = 0
         self._num_cols = _INITIAL_COLS
+        self._cols_history = []
         self._cubetas = {c: [] for c in range(_INITIAL_COLS)}
         self._cubeta_heights = {c: _INITIAL_ROW_HEIGHT for c in range(_INITIAL_COLS)}
         self._structure_created = False
@@ -460,7 +500,7 @@ class BusquedaDinamicaExternaView(BaseView):
         self._status_label.configure(text="Estado: estructura limpiada.")
 
     def _render_structure(self):
-        """Renderiza la matriz de cubetas (columnas N) con altura dinámica independiente por cubeta."""
+        """Renderiza la matriz de cubetas como un cuadro continuo con subdivisiones interiores."""
         for w in self._scroll_frame.winfo_children():
             w.destroy()
         self._cell_widgets.clear()
@@ -469,55 +509,87 @@ class BusquedaDinamicaExternaView(BaseView):
 
         matrix_frame = ctk.CTkFrame(
             self._scroll_frame,
-            corner_radius=12,
             fg_color="transparent",
         )
         matrix_frame.pack(side="left", fill="both", expand=True, padx=20, pady=20)
 
-        # Encabezados de Columna (Cubetas 0, 1, 2, 3...)
-        header_corner = ctk.CTkLabel(matrix_frame, text="", width=40)
-        header_corner.grid(row=0, column=0, padx=5, pady=5)
-
-        for col in range(self._num_cols):
-            col_lbl = ctk.CTkLabel(
-                matrix_frame,
-                text=str(col),
-                font=ctk.CTkFont(size=14, weight="bold"),
-                text_color=("gray20", "gray80"),
-                width=110,
-            )
-            col_lbl.grid(row=0, column=col + 1, padx=5, pady=5)
-
         # Determinar la altura máxima de fila a renderizar entre todas las cubetas
         max_rows = max(max(self._cubeta_heights.values(), default=_INITIAL_ROW_HEIGHT), _INITIAL_ROW_HEIGHT)
 
+        cell_w = 110
+        cell_h = 100
+        div_w = 2
+
+        # Esquina superior izquierda vacía
+        header_corner = ctk.CTkLabel(matrix_frame, text="", width=40)
+        header_corner.grid(row=0, column=0, padx=(0, 6), pady=(0, 6))
+
+        # Fila de encabezados de columna (Cubetas 0, 1, 2...)
+        header_cols = ctk.CTkFrame(matrix_frame, fg_color="transparent")
+        header_cols.grid(row=0, column=1, sticky="w", pady=(0, 6))
+
+        for col in range(self._num_cols):
+            col_lbl = ctk.CTkLabel(
+                header_cols,
+                text=str(col),
+                font=ctk.CTkFont(size=14, weight="bold"),
+                text_color=("gray20", "gray80"),
+                width=cell_w,
+            )
+            col_lbl.grid(
+                row=0,
+                column=col,
+                padx=(0, div_w if col < self._num_cols - 1 else 0),
+            )
+
+        # Columna de etiquetas de fila a la izquierda (Filas 0, 1, 2...)
+        header_rows = ctk.CTkFrame(matrix_frame, fg_color="transparent")
+        header_rows.grid(row=1, column=0, sticky="n", padx=(0, 6))
+
         for row in range(max_rows):
-            # Etiqueta de Fila a la izquierda
             row_lbl = ctk.CTkLabel(
-                matrix_frame,
+                header_rows,
                 text=str(row),
                 font=ctk.CTkFont(size=14, weight="bold"),
                 text_color=("gray20", "gray80"),
                 width=40,
+                height=cell_h,
             )
-            row_lbl.grid(row=row + 1, column=0, padx=5, pady=5)
+            row_lbl.grid(
+                row=row,
+                column=0,
+                pady=(0, div_w if row < max_rows - 1 else 0),
+            )
 
+        # Cuadro unificado continuo con subdivisiones interiores
+        grid_box = ctk.CTkFrame(
+            matrix_frame,
+            corner_radius=8,
+            border_width=2,
+            border_color=("gray70", "gray40"),
+            fg_color=("gray70", "gray40"),
+        )
+        grid_box.grid(row=1, column=1, sticky="nw")
+
+        for row in range(max_rows):
             for col in range(self._num_cols):
+                pad_x = (0, div_w if col < self._num_cols - 1 else 0)
+                pad_y = (0, div_w if row < max_rows - 1 else 0)
+
                 if row < self._cubeta_heights[col]:
                     keys_list = self._cubetas[col]
                     val = keys_list[row] if row < len(keys_list) else None
 
                     cell_box = ctk.CTkFrame(
-                        matrix_frame,
-                        width=110,
-                        height=100,
-                        corner_radius=8,
-                        border_width=2,
-                        border_color=("gray70", "gray40"),
+                        grid_box,
+                        width=cell_w,
+                        height=cell_h,
+                        corner_radius=0,
+                        border_width=0,
                         fg_color=("white", "gray16"),
                     )
                     cell_box.pack_propagate(False)
-                    cell_box.grid(row=row + 1, column=col + 1, padx=4, pady=4)
+                    cell_box.grid(row=row, column=col, padx=pad_x, pady=pad_y)
                     cell_box._default_border = ("gray70", "gray40")
                     cell_box._default_fg = ("white", "gray16")
 
@@ -535,6 +607,24 @@ class BusquedaDinamicaExternaView(BaseView):
                         "lbl": val_lbl,
                         "val": val,
                     }
+                else:
+                    # Celda no disponible para cubeta con menor altura
+                    inactive_box = ctk.CTkFrame(
+                        grid_box,
+                        width=cell_w,
+                        height=cell_h,
+                        corner_radius=0,
+                        border_width=0,
+                        fg_color=("gray90", "gray22"),
+                    )
+                    inactive_box.pack_propagate(False)
+                    inactive_box.grid(row=row, column=col, padx=pad_x, pady=pad_y)
+                    ctk.CTkLabel(
+                        inactive_box,
+                        text="—",
+                        font=ctk.CTkFont(size=18),
+                        text_color=("gray50", "gray55"),
+                    ).pack(expand=True)
 
     def _on_speed_change(self, value):
         self._speed_label.configure(text=f"{int(value)} ms")
@@ -568,6 +658,10 @@ class BusquedaDinamicaExternaView(BaseView):
             cell["box"].configure(
                 border_color=cell["box"]._default_border, fg_color=cell["box"]._default_fg
             )
+            if cell.get("lbl"):
+                cell["lbl"].configure(
+                    text_color=("black", "white") if cell.get("val") is not None else ("gray40", "gray60")
+                )
 
     def _get_target(self):
         raw = self._val_entry.get().strip()
@@ -621,6 +715,8 @@ class BusquedaDinamicaExternaView(BaseView):
         if row_idx >= height:
             for cell in self._cell_widgets.values():
                 cell["box"].configure(border_color="#C62828", fg_color=("#FEE2E2", "#450A0A"))
+                if cell.get("lbl"):
+                    cell["lbl"].configure(text_color=("#991B1B", "#FCA5A5"))
             action = "Eliminación" if self._pending_action == "delete" else "Búsqueda"
             self._status_label.configure(
                 text=f"{action}: {target} no fue encontrado en la cubeta {target_col}."
@@ -638,18 +734,36 @@ class BusquedaDinamicaExternaView(BaseView):
                 prev_cell["box"].configure(
                     border_color=prev_cell["box"]._default_border, fg_color=prev_cell["box"]._default_fg
                 )
+                if prev_cell.get("lbl"):
+                    prev_cell["lbl"].configure(
+                        text_color=("black", "white") if prev_cell.get("val") is not None else ("gray40", "gray60")
+                    )
 
         cell = self._cell_widgets.get((row_idx, target_col))
         if cell:
             cell["box"].configure(border_color="#1F6AA5", fg_color="#1F6AA5")
+            if cell.get("lbl"):
+                cell["lbl"].configure(text_color="white")
             val = cell["val"]
 
             if val == target:
                 cell["box"].configure(border_color="#2FA572", fg_color="#2FA572")
+                if cell.get("lbl"):
+                    cell["lbl"].configure(text_color="white")
                 if self._pending_action == "delete":
                     self._cubetas[target_col].remove(target)
+                    # Reducción vertical si la altura de la cubeta puede disminuir
+                    self._cubeta_heights[target_col] = max(len(self._cubetas[target_col]), _INITIAL_ROW_HEIGHT)
+                    reduced = self._check_and_reduce_horizontal()
                     self._render_structure()
-                    self._update_info_and_status(f"Clave {target} eliminada de la cubeta {target_col} (fila {row_idx}).")
+                    if reduced:
+                        msg = (
+                            f"Clave {target} eliminada. ¡Estructura reducida a {self._num_cols} cubetas! "
+                            f"Se recalcularon las posiciones de todas las claves con (clave % {self._num_cols})."
+                        )
+                    else:
+                        msg = f"Clave {target} eliminada de la cubeta {target_col} (fila {row_idx})."
+                    self._update_info_and_status(msg)
                 else:
                     self._update_info_and_status(f"Elemento {target} encontrado en cubeta {target_col}, fila {row_idx}. Paso {step}")
                 self._is_animating = False
@@ -702,6 +816,7 @@ class BusquedaDinamicaExternaView(BaseView):
             "key_size": self._key_size_entry.get().strip(),
             "size": self._max_records,
             "num_cols": self._num_cols,
+            "cols_history": self._cols_history,
             "cubetas": self._cubetas,
             "cubeta_heights": self._cubeta_heights,
             "mode": self._mode_var.get(),
@@ -726,6 +841,7 @@ class BusquedaDinamicaExternaView(BaseView):
 
             self._max_records = size
             self._num_cols = num_cols
+            self._cols_history = [int(x) for x in payload.get("cols_history", [])]
             self._cubetas = {int(k): list(v) for k, v in payload.get("cubetas", {}).items()}
             self._cubeta_heights = {int(k): int(v) for k, v in payload.get("cubeta_heights", {}).items()}
             self._expansion_mode_var.set(expansion_mode)
