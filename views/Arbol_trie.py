@@ -435,41 +435,51 @@ class ArbolTrieView(BaseView):
 
     def _get_target(self):
         raw = self._search_entry.get().lower()
-        if raw == " ":
+        if raw in (" ", "_", "espacio"):
             return "_"
         raw = raw.strip()
         if not raw:
             self._show_error("Ingresa un carácter.")
             return None
+        if raw in ("_", "espacio"):
+            return "_"
         if len(raw) != 1 or not ("a" <= raw <= "z"):
             self._show_error("La búsqueda admite una sola letra o un espacio.")
             return None
         return simbolo(raw)
 
-    def _on_delete(self):
-        if self._is_animating or self._tree_root is None: return
-        target=self._get_target()
-        if target is None: return
-        self._pending_action="delete"
-        self._begin_search(target)
-
-    def _on_search(self):
-        if self._is_animating or self._tree_root is None:
-            if self._tree_root is None:
-                self._show_error("Primero construye el árbol.")
-            return
-        target = self._get_target()
-        if target is None:
-            return
-
+    def _begin_search(self, target):
         self._cancel_animation()
-        self._pending_action="search"
         self._render_tree()
         self._set_controls(True)
         self._clear_error()
         self._is_animating = True
         target_bits = bits(" " if target == "_" else target)
         self._search_recursive(self._tree_root, target, target_bits, 0)
+
+    def _on_delete(self):
+        if self._is_animating:
+            return
+        if self._tree_root is None:
+            self._show_error("Primero construye el árbol.")
+            return
+        target = self._get_target()
+        if target is None:
+            return
+        self._pending_action = "delete"
+        self._begin_search(target)
+
+    def _on_search(self):
+        if self._is_animating:
+            return
+        if self._tree_root is None:
+            self._show_error("Primero construye el árbol.")
+            return
+        target = self._get_target()
+        if target is None:
+            return
+        self._pending_action = "search"
+        self._begin_search(target)
 
     def _search_recursive(self, node, target, target_bits, depth):
         if not self._is_animating:
@@ -487,13 +497,14 @@ class ArbolTrieView(BaseView):
                 if items:
                     self._canvas.itemconfig(items["oval"], fill=_COLOR_FOUND[0], outline=_COLOR_FOUND[1])
                 code=codigo(" " if target=="_" else target)
+                char_disp = "espacio" if target == "_" else target
                 if self._pending_action == "delete":
-                    self._status_label.configure(text=f"Encontrado: «{target}» | código {code} | binario {target_bits} | nivel {depth} | Eliminando...")
-                    self._add_history(f"Eliminación: «{target}» encontrado en nivel {depth}.")
+                    self._status_label.configure(text=f"Encontrado: «{char_disp}» | código {code} | binario {target_bits} | nivel {depth} | Eliminando...")
+                    self._add_history(f"Eliminación: «{char_disp}» encontrado en nivel {depth}.")
                     self._anim_job=self.after(int(self._speed_slider.get()), lambda:self._finish_delete(target))
                     return
-                self._status_label.configure(text=f"Encontrado: «{target}» | código {code} | binario {target_bits} | nivel {depth}")
-                self._add_history(f"Búsqueda: «{target}» encontrado en nivel {depth}.")
+                self._status_label.configure(text=f"Encontrado: «{char_disp}» | código {code} | binario {target_bits} | nivel {depth}")
+                self._add_history(f"Búsqueda: «{char_disp}» encontrado en nivel {depth}.")
                 self._is_animating=False; self._pending_action=None; self._set_controls(False)
                 return
             self._finish_not_found(target, target_bits)
@@ -513,19 +524,31 @@ class ArbolTrieView(BaseView):
 
     def _finish_not_found(self, target, target_bits):
         self._is_animating = False
+        action = self._pending_action
+        self._pending_action = None
         self._set_controls(False)
-        self._status_label.configure(
-            text=f"«{target}» no fue encontrado | binario {target_bits}"
-        )
+        char_disp = "espacio" if target == "_" else target
+        if action == "delete":
+            msg = f"«{char_disp}» no fue encontrado para eliminar | binario {target_bits}"
+            self._add_history(f"Eliminación fallida: «{char_disp}» no está en el árbol.")
+        else:
+            msg = f"«{char_disp}» no fue encontrado | binario {target_bits}"
+            self._add_history(f"Búsqueda: «{char_disp}» no fue encontrado en el árbol.")
+        self._status_label.configure(text=msg)
 
     def _finish_delete(self,target):
+        char_disp = "espacio" if target == "_" else target
         self._phrase="".join(ch for ch in self._phrase if simbolo(ch)!=target)
         self._data=[simbolo(ch) for ch in self._phrase]
         self._tree_root=None
         for ch in self._data: self._insert_character(ch)
-        self._render_tree(); self._refresh_character_table()
-        self._add_history(f"Eliminado: «{target}». Árbol actualizado.")
-        self._status_label.configure(text=f"El carácter «{target}» fue eliminado correctamente.")
+        if self._tree_root is None:
+            self._show_placeholder()
+        else:
+            self._render_tree()
+        self._refresh_character_table()
+        self._add_history(f"Eliminado: «{char_disp}». Árbol actualizado.")
+        self._status_label.configure(text=f"El carácter «{char_disp}» fue eliminado correctamente.")
         self._is_animating=False; self._pending_action=None; self._set_controls(False)
 
     def _on_reset_search(self):

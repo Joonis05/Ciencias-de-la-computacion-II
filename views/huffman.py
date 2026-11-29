@@ -7,8 +7,8 @@ from views.base_view import BaseView
 from views.persistence import save_json, load_json
 from views.Tree_canvas import build_scrollable_canvas, draw_tree, show_placeholder
 
-_COLOR_LEAF = ("#DCFCE7", "#15803D")
-_COLOR_INTERNAL = ("#F1F5F9", "#475569")
+_COLOR_LEAF = ("#DDD6FE", "#5B21B6")
+_COLOR_INTERNAL = ("#E2E8F0", "#64748B")
 
 def format_char(ch: str) -> str:
     """Devuelve una representación legible para caracteres especiales como espacios."""
@@ -392,11 +392,8 @@ class HuffmanView(BaseView):
 
     def _get_label(self, node: HuffmanNode) -> str:
         if node.char is not None:
-            # Nodo Hoja: mostrar carácter y frecuencia
-            ch_str = format_char_short(node.char)
-            return f"'{ch_str}'\n{node.freq}"
-        # Nodo Interno: mostrar solo la frecuencia acumulada
-        return str(node.freq)
+            return format_char_short(node.char)
+        return ""
 
     def _get_style(self, node: HuffmanNode) -> tuple[str, str]:
         if node.char is not None:
@@ -410,9 +407,9 @@ class HuffmanView(BaseView):
             self._get_children,
             self._get_label,
             self._get_style,
-            radius=26,
-            unit_gap=64,
-            level_height=85,
+            radius=28,
+            unit_gap=52,
+            level_height=90,
         )
         self._draw_branch_labels()
         self._draw_level_labels()
@@ -442,27 +439,23 @@ class HuffmanView(BaseView):
             if node.left is not None:
                 citems = self._tree_items.get(id(node.left))
                 if citems:
-                    x = (items["x"] + citems["x"]) / 2 - 9
-                    y = (items["y"] + citems["y"]) / 2 - 2
                     self._canvas.create_text(
-                        x,
-                        y,
+                        (items["x"] + citems["x"]) / 2,
+                        (items["y"] + citems["y"]) / 2 - 10,
                         text="0",
-                        font=("Consolas", 12, "bold"),
-                        fill="#2563EB",
+                        font=("Consolas", 11, "bold"),
+                        fill="#334155",
                         tags="branch_bits",
                     )
             if node.right is not None:
                 citems = self._tree_items.get(id(node.right))
                 if citems:
-                    x = (items["x"] + citems["x"]) / 2 + 9
-                    y = (items["y"] + citems["y"]) / 2 - 2
                     self._canvas.create_text(
-                        x,
-                        y,
+                        (items["x"] + citems["x"]) / 2,
+                        (items["y"] + citems["y"]) / 2 - 10,
                         text="1",
-                        font=("Consolas", 12, "bold"),
-                        fill="#DC2626",
+                        font=("Consolas", 11, "bold"),
+                        fill="#334155",
                         tags="branch_bits",
                     )
 
