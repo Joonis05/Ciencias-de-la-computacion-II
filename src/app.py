@@ -7,6 +7,14 @@
 ==========================================================
 """
 
+import os
+import sys
+
+# Asegurar que el directorio src/ esté en el sys.path
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
 import customtkinter as ctk
 from views.view_manager import ViewManager
 
