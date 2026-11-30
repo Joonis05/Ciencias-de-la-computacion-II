@@ -10,6 +10,146 @@ _INITIAL_COLS = 2
 _INITIAL_ROW_HEIGHT = 2
 
 
+class CTkScrollableFrame2D(ctk.CTkScrollableFrame):
+    """
+    Marco con desplazamiento bidireccional (horizontal y vertical).
+    Complementa la barra horizontal con una barra de desplazamiento vertical
+    y recalcula dinámicamente el scrollregion según el tamaño del contenido.
+    """
+
+    def __init__(
+        self,
+        master,
+        width=200,
+        height=200,
+        corner_radius=None,
+        border_width=None,
+        bg_color="transparent",
+        fg_color=None,
+        border_color=None,
+        scrollbar_fg_color=None,
+        scrollbar_button_color=None,
+        scrollbar_button_hover_color=None,
+        **kwargs,
+    ):
+        super().__init__(
+            master=master,
+            width=width,
+            height=height,
+            corner_radius=corner_radius,
+            border_width=border_width,
+            bg_color=bg_color,
+            fg_color=fg_color,
+            border_color=border_color,
+            scrollbar_fg_color=scrollbar_fg_color,
+            scrollbar_button_color=scrollbar_button_color,
+            scrollbar_button_hover_color=scrollbar_button_hover_color,
+            orientation="horizontal",
+            **kwargs,
+        )
+
+        self._v_scrollbar = ctk.CTkScrollbar(
+            master=self._parent_frame,
+            orientation="vertical",
+            command=self._parent_canvas.yview,
+            fg_color=scrollbar_fg_color,
+            button_color=scrollbar_button_color,
+            button_hover_color=scrollbar_button_hover_color,
+        )
+        self._parent_canvas.configure(yscrollcommand=self._v_scrollbar.set)
+
+        border_spacing = self._apply_widget_scaling(
+            self._parent_frame.cget("corner_radius") + self._parent_frame.cget("border_width")
+        )
+        border_padding = (0, self._border_width + 1)
+
+        self._parent_frame.grid_columnconfigure(0, weight=1)
+        self._parent_frame.grid_columnconfigure(1, weight=0)
+        self._parent_frame.grid_rowconfigure(1, weight=1)
+        self._parent_frame.grid_rowconfigure(2, weight=0)
+
+        self._parent_canvas.grid(
+            row=1, column=0, sticky="nsew", padx=(border_spacing, 0), pady=(border_spacing, 0)
+        )
+        self._v_scrollbar.grid(
+            row=1, column=1, sticky="ns", padx=(2, border_spacing), pady=(border_spacing, 0)
+        )
+        self._scrollbar.grid(
+            row=2, column=0, sticky="ew", padx=(border_spacing, 0), pady=border_padding
+        )
+
+        self._parent_canvas.unbind("<Configure>")
+        self._parent_canvas.bind("<Configure>", self._on_configure)
+        self.bind("<Configure>", self._on_configure)
+
+        self._updating = False
+        self._last_w = 0
+        self._last_h = 0
+
+    def _on_configure(self, event=None):
+        if self._updating:
+            return
+        self.update_dimensions()
+
+    def update_dimensions(self):
+        self.update_idletasks()
+        req_w = self.winfo_reqwidth()
+        req_h = self.winfo_reqheight()
+        canv_w = self._parent_canvas.winfo_width()
+        canv_h = self._parent_canvas.winfo_height()
+        w = max(req_w, canv_w)
+        h = max(req_h, canv_h)
+        if w != self._last_w or h != self._last_h:
+            self._last_w = w
+            self._last_h = h
+            self._updating = True
+            try:
+                self._parent_canvas.itemconfigure(self._create_window_id, width=w, height=h)
+                self._parent_canvas.configure(scrollregion=(0, 0, w, h))
+            finally:
+                self._updating = False
+        else:
+            self._parent_canvas.configure(scrollregion=(0, 0, w, h))
+
+    def reset_view(self):
+        self._parent_canvas.xview_moveto(0)
+        self._parent_canvas.yview_moveto(0)
+
+    def scroll_to_cell(self, row, col, cell_w=110, cell_h=100, div_w=2):
+        try:
+            self.update_idletasks()
+            canv_w = self._parent_canvas.winfo_width()
+            canv_h = self._parent_canvas.winfo_height()
+            req_w = max(self.winfo_reqwidth(), canv_w)
+            req_h = max(self.winfo_reqheight(), canv_h)
+
+            x_min = 20 + 40 + 6 + col * (cell_w + div_w)
+            x_max = x_min + cell_w
+            y_min = 20 + 40 + 6 + row * (cell_h + div_w)
+            y_max = y_min + cell_h
+
+            x0, x1 = self._parent_canvas.xview()
+            y0, y1 = self._parent_canvas.yview()
+            cur_left = x0 * req_w
+            cur_right = x1 * req_w
+            cur_top = y0 * req_h
+            cur_bottom = y1 * req_h
+
+            if req_w > canv_w:
+                if x_min < cur_left:
+                    self._parent_canvas.xview_moveto(max(0, x_min - 40) / req_w)
+                elif x_max > cur_right:
+                    self._parent_canvas.xview_moveto(min(req_w - canv_w, x_max - canv_w + 40) / req_w)
+
+            if req_h > canv_h:
+                if y_min < cur_top:
+                    self._parent_canvas.yview_moveto(max(0, y_min - 40) / req_h)
+                elif y_max > cur_bottom:
+                    self._parent_canvas.yview_moveto(min(req_h - canv_h, y_max - canv_h + 40) / req_h)
+        except Exception:
+            pass
+
+
 class BusquedaDinamicaExternaView(BaseView):
     """Vista de Búsqueda Externa Dinámica basada en Cubetas y función Hash (key % N)."""
 
@@ -221,14 +361,13 @@ class BusquedaDinamicaExternaView(BaseView):
         self._error_label.pack(fill="x")
         self._error_box.pack_forget()
 
-        # Canvas/Scroll container for the Matrix Grid Diagram with horizontal scrollbar
-        self._scroll_frame = ctk.CTkScrollableFrame(
+        # Contenedor con scroll bidireccional (horizontal y vertical) para la matriz de cubetas
+        self._scroll_frame = CTkScrollableFrame2D(
             self.content,
             corner_radius=12,
             fg_color=("gray96", "gray14"),
             border_width=2,
             border_color=("gray78", "gray30"),
-            orientation="horizontal",
             height=280,
         )
         self._scroll_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -505,6 +644,7 @@ class BusquedaDinamicaExternaView(BaseView):
             w.destroy()
         self._cell_widgets.clear()
         if not self._structure_created:
+            self._scroll_frame.update_dimensions()
             return
 
         matrix_frame = ctk.CTkFrame(
@@ -626,6 +766,8 @@ class BusquedaDinamicaExternaView(BaseView):
                         text_color=("gray50", "gray55"),
                     ).pack(expand=True)
 
+        self._scroll_frame.update_dimensions()
+
     def _on_speed_change(self, value):
         self._speed_label.configure(text=f"{int(value)} ms")
 
@@ -741,6 +883,7 @@ class BusquedaDinamicaExternaView(BaseView):
 
         cell = self._cell_widgets.get((row_idx, target_col))
         if cell:
+            self._scroll_frame.scroll_to_cell(row_idx, target_col)
             cell["box"].configure(border_color="#1F6AA5", fg_color="#1F6AA5")
             if cell.get("lbl"):
                 cell["lbl"].configure(text_color="white")
@@ -868,6 +1011,7 @@ class BusquedaDinamicaExternaView(BaseView):
             font=ctk.CTkFont(size=14),
             text_color=("gray50", "gray55"),
         ).pack(pady=60, padx=40)
+        self._scroll_frame.update_dimensions()
 
     def _show_error(self, msg):
         self._error_box.pack(fill="x", padx=20, pady=(0, 4))
