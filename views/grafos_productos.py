@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from views.base_view import BaseView
 from views.persistence import save_json, load_json
+from views import grafo_io
 from views.grafo_modelo import Arista, Grafo
 
 
@@ -310,15 +311,33 @@ class GrafosProductosView(BaseView):
         if payload is None:
             return
         try:
-            if payload.get("tipo") != "grafos_productos":
-                raise ValueError("Archivo incompatible con Productos de Grafos.")
-            self._grafos["A"] = Grafo.from_dict(payload.get("A", {}))
-            self._grafos["B"] = Grafo.from_dict(payload.get("B", {}))
-            r = payload.get("resultado")
-            self._resultado = Grafo.from_dict(r) if r else None
-            self._steps = list(payload.get("pasos", []))
+            if isinstance(payload, dict) and payload.get("tipo") == "grafos_productos":
+                self._grafos["A"] = Grafo.from_dict(payload.get("A", {}))
+                self._grafos["B"] = Grafo.from_dict(payload.get("B", {}))
+                r = payload.get("resultado")
+                self._resultado = Grafo.from_dict(r) if r else None
+                self._steps = list(payload.get("pasos", []))
+                self._refresh_log(); self._redraw()
+                return
+
+            # Archivo de otra sección: se adapta.
+            cands = grafo_io.extraer_grafos(payload)
+            por_nombre = dict(cands)
+            if "Grafo A" in por_nombre and "Grafo B" in por_nombre:
+                self._grafos["A"], _ = grafo_io.a_grafo_texto(por_nombre["Grafo A"])
+                self._grafos["B"], _ = grafo_io.a_grafo_texto(por_nombre["Grafo B"])
+                destino = "A y B"
+            else:
+                d = grafo_io.elegir(self, cands, "Cargar grafo")
+                if d is None:
+                    return
+                self._grafos[self._active], _ = grafo_io.a_grafo_texto(d)
+                destino = self._active
+            self._resultado = None
+            self._steps = []
             self._refresh_log(); self._redraw()
-        except (ValueError, TypeError, KeyError) as exc:
+            self._set_status(f"Grafo cargado en {destino} correctamente.")
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
             self._set_status(f"Archivo inválido: {exc}")
 
     def _redraw(self):

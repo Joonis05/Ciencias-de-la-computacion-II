@@ -27,6 +27,15 @@ class BaseView(ctk.CTkFrame):
         self.content = ctk.CTkFrame(self, fg_color="transparent")
         self.content.pack(fill="both", expand=True, padx=20, pady=(5, 20))
         
+    def use_scroll_content(self):
+        """Reemplaza el contenido por un marco con scroll (igual que Productos)."""
+        self.content.pack_forget()
+        self.content.destroy()
+        self.content = ctk.CTkScrollableFrame(
+            self, fg_color="transparent", corner_radius=0,
+        )
+        self.content.pack(fill="both", expand=True, padx=20, pady=(5, 20))
+
     def _build_navbar(self):
         """Construye la barra superior con breadcrumbs y botón de regresar."""
         navbar = ctk.CTkFrame(self, height=45, corner_radius=0,

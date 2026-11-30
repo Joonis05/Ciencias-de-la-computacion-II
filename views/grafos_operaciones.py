@@ -6,6 +6,7 @@ import customtkinter as ctk
 
 from views.base_view import BaseView
 from views.persistence import save_json, load_json
+from views import grafo_io
 from views.grafo_modelo import Arista, Grafo
 
 
@@ -40,6 +41,7 @@ class GrafosOperacionesView(BaseView):
     # ---------------------------------------------------------
 
     def _build_ui(self):
+        self.use_scroll_content()
         self.add_title("Operaciones con Grafos")
         self.add_subtitle(
             "Crea los grafos A y B y aplica operaciones sobre sus vértices y aristas."
@@ -202,13 +204,13 @@ class GrafosOperacionesView(BaseView):
 
         self._btn_clear_graph = ctk.CTkButton(
             row4,
-            text="Limpiar activo",
-            width=100,
+            text="Limpiar",
+            width=90,
             height=32,
             fg_color=("gray70", "gray30"),
             hover_color=("gray60", "gray40"),
             text_color=("black", "white"),
-            command=self._clear_active_graph,
+            command=self._clear_all,
         )
         self._btn_clear_graph.pack(side="left", padx=(0, 5))
 
@@ -253,7 +255,7 @@ class GrafosOperacionesView(BaseView):
         self._steps_box.configure(state="disabled")
 
         # =====================================================
-        # ÁREA DE GRAFOS CON SCROLL EXCLUSIVO
+        # ÁREA DE GRAFOS: A (izquierda) | B (derecha), Resultado abajo
         # =====================================================
         graphs = ctk.CTkFrame(
             self.content,
@@ -262,88 +264,23 @@ class GrafosOperacionesView(BaseView):
             border_width=2,
             border_color=("gray78", "gray30"),
         )
-        graphs.pack(
-            fill="both",
-            expand=True,
-            padx=10,
-            pady=(0, 10),
-        )
+        graphs.pack(fill="x", padx=10, pady=(0, 10))
 
-        ctk.CTkLabel(
-            graphs,
-            text="Visualización de grafos",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(pady=(8, 4))
+        top = ctk.CTkFrame(graphs, fg_color="transparent", height=300)
+        top.pack(fill="x", padx=8, pady=8)
+        top.pack_propagate(False)
 
-        # Solo esta zona se desplaza.
-        self._graphs_scroll = ctk.CTkScrollableFrame(
-            graphs,
-            fg_color="transparent",
-            scrollbar_button_hover_color=("gray55", "gray45"),
-        )
-        self._graphs_scroll.pack(
-            fill="both",
-            expand=True,
-            padx=7,
-            pady=(0, 7),
-        )
+        self._canvas_a = self._make_canvas(top, "Grafo A", height=300)
+        self._canvas_a.pack(side="left", fill="both", expand=True, padx=(0, 4))
 
-        self._canvas_a = self._make_canvas(
-            self._graphs_scroll,
-            "Grafo A",
-            height=300,
-        )
-        self._canvas_a.pack(
-            fill="x",
-            padx=2,
-            pady=(0, 8),
-        )
+        self._canvas_b = self._make_canvas(top, "Grafo B", height=300)
+        self._canvas_b.pack(side="left", fill="both", expand=True, padx=(4, 0))
 
-        self._canvas_b = self._make_canvas(
-            self._graphs_scroll,
-            "Grafo B",
-            height=300,
-        )
-        self._canvas_b.pack(
-            fill="x",
-            padx=2,
-            pady=(0, 8),
-        )
+        self._canvas_result = self._make_canvas(graphs, "Resultado", height=420)
+        self._canvas_result.pack(fill="x", padx=8, pady=(0, 8))
 
-        self._canvas_result = self._make_canvas(
-            self._graphs_scroll,
-            "Resultado",
-            height=360,
-        )
-        self._canvas_result.pack(
-            fill="x",
-            padx=2,
-            pady=(0, 2),
-        )
-
-        self._canvas_a.bind(
-            "<Configure>", lambda _e: self._redraw_all()
-        )
-        self._canvas_b.bind(
-            "<Configure>", lambda _e: self._redraw_all()
-        )
-        self._canvas_result.bind(
-            "<Configure>", lambda _e: self._redraw_all()
-        )
-
-        # Mouse wheel sobre los grafos.
-        self._bind_graph_scroll(self._canvas_a)
-        self._bind_graph_scroll(self._canvas_b)
-        self._bind_graph_scroll(self._canvas_result)
-
-    def _bind_graph_scroll(self, widget):
-        widget.bind(
-            "<MouseWheel>",
-            lambda event: self._graphs_scroll._parent_canvas.yview_scroll(
-                -int(event.delta / 120),
-                "units",
-            ),
-        )
+        for frame in (self._canvas_a, self._canvas_b, self._canvas_result):
+            frame._canvas.bind("<Configure>", lambda _e: self._redraw_all())
 
     def _make_canvas(self, parent, title, height=300):
         frame = ctk.CTkFrame(
@@ -465,10 +402,17 @@ class GrafosOperacionesView(BaseView):
         self._set_status("Arista eliminada correctamente.")
         self._redraw_all()
 
-    def _clear_active_graph(self):
-        self._grafos[self._grafo_activo].limpiar()
-        self._log(f"Grafo {self._grafo_activo}: limpiado.")
-        self._set_status(f"Grafo {self._grafo_activo} limpiado.")
+    def _clear_all(self):
+        """Limpia ambos grafos, el resultado y el registro de pasos."""
+        self._grafos["A"].limpiar()
+        self._grafos["B"].limpiar()
+        self._resultado = None
+        self._pasos.clear()
+        self._refresh_log()
+        for entry in (self._vertex_entry, self._from_entry,
+                      self._to_entry, self._weight_entry):
+            entry.delete(0, "end")
+        self._set_status("Todo limpiado: grafos A y B, resultado y registro.")
         self._redraw_all()
 
     # ---------------------------------------------------------
@@ -626,20 +570,40 @@ class GrafosOperacionesView(BaseView):
             return
 
         try:
-            if payload.get("tipo") != "grafos_operaciones":
-                raise ValueError("El archivo no corresponde a operaciones con grafos.")
+            if isinstance(payload, dict) and payload.get("tipo") == "grafos_operaciones":
+                grafos = payload.get("grafos", {})
+                self._grafos["A"] = Grafo.from_dict(grafos.get("A", {}))
+                self._grafos["B"] = Grafo.from_dict(grafos.get("B", {}))
 
-            grafos = payload.get("grafos", {})
-            self._grafos["A"] = Grafo.from_dict(grafos.get("A", {}))
-            self._grafos["B"] = Grafo.from_dict(grafos.get("B", {}))
+                resultado = payload.get("resultado")
+                self._resultado = Grafo.from_dict(resultado) if resultado else None
+                self._pasos = list(payload.get("pasos", []))
+                self._refresh_log()
+                self._set_status("Grafos cargados correctamente.")
+                self._redraw_all()
+                return
 
-            resultado = payload.get("resultado")
-            self._resultado = Grafo.from_dict(resultado) if resultado else None
-            self._pasos = list(payload.get("pasos", []))
+            # Archivo de otra sección: se adapta.
+            cands = grafo_io.extraer_grafos(payload)
+            por_nombre = dict(cands)
+            avisos = []
+            if "Grafo A" in por_nombre and "Grafo B" in por_nombre:
+                self._grafos["A"], _ = grafo_io.a_grafo_texto(por_nombre["Grafo A"], MAX_VERTICES)
+                self._grafos["B"], _ = grafo_io.a_grafo_texto(por_nombre["Grafo B"], MAX_VERTICES)
+                destino = "A y B"
+            else:
+                d = grafo_io.elegir(self, cands, "Cargar grafo")
+                if d is None:
+                    return
+                self._grafos[self._grafo_activo], _ = grafo_io.a_grafo_texto(d, MAX_VERTICES)
+                destino = self._grafo_activo
+            self._resultado = None
+            self._pasos = []
             self._refresh_log()
-            self._set_status("Grafos cargados correctamente.")
+            self._set_status(f"Grafo cargado en {destino} correctamente.")
             self._redraw_all()
-        except (ValueError, TypeError, KeyError) as exc:
+            grafo_io.avisar(self, avisos)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
             self._show_error(f"Archivo inválido: {exc}")
 
     # ---------------------------------------------------------

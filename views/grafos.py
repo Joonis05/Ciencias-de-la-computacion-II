@@ -43,3 +43,15 @@ class GrafosView(BaseView):
             "grafos_arboles",
             parent=frame,
         )
+
+        self.add_nav_button(
+            "Representación de la Información",
+            "grafos_representacion",
+            parent=frame,
+        )
+
+        self.add_nav_button(
+            "Floyd (caminos mínimo y máximo)",
+            "grafos_floyd",
+            parent=frame,
+        )

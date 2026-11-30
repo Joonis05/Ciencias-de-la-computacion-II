@@ -13,6 +13,9 @@ class ViewManager(ctk.CTkFrame):
 
         self._current_view: BaseView | None = None
 
+        # Clave de la vista que se está construyendo (para los breadcrumbs).
+        self._building_key: str | None = None
+
         self._register_views()
 
     def _register_views(self):
@@ -36,6 +39,9 @@ class ViewManager(ctk.CTkFrame):
         from views.indices import IndicesView
         from views.grafos_operaciones import GrafosOperacionesView
         from views.grafos_productos import GrafosProductosView
+        from views.grafos_arboles import GrafosArbolesView
+        from views.grafos_representacion import GrafosRepresentacionView
+        from views.grafos_floyd import GrafosFloydView
 
         self._views = {
             "inicio": InicioView,
@@ -57,7 +63,10 @@ class ViewManager(ctk.CTkFrame):
             "ext_dinamicas": BusquedaDinamicaExternaView,
             "indices": IndicesView,
             "grafos_operaciones": GrafosOperacionesView,
-            "grafos_productos": GrafosProductosView,                
+            "grafos_productos": GrafosProductosView,
+            "grafos_arboles": GrafosArbolesView,
+            "grafos_representacion": GrafosRepresentacionView,
+            "grafos_floyd": GrafosFloydView,
         }
 
     def show_view(self, view_key: str):
@@ -69,7 +78,9 @@ class ViewManager(ctk.CTkFrame):
             self._current_view.destroy()
 
         view_class = self._views[view_key]
+        self._building_key = view_key
         self._current_view = view_class(self, view_manager=self)
+        self._building_key = None
         self._current_view.view_key = view_key
         self._current_view.pack(fill="both", expand=True)
 
@@ -80,7 +91,9 @@ class ViewManager(ctk.CTkFrame):
                 self._current_view.destroy()
             self._current_view = None
             view_class = self._views[previous_key]
+            self._building_key = previous_key
             self._current_view = view_class(self, view_manager=self)
+            self._building_key = None
             self._current_view.view_key = previous_key
             self._current_view.pack(fill="both", expand=True)
 
@@ -113,8 +126,14 @@ class ViewManager(ctk.CTkFrame):
             "indices": "Índices",
             "grafos_operaciones": "Operaciones",
             "grafos_productos": "Productos",
+            "grafos_arboles": "Árboles como Grafos",
+            "grafos_representacion": "Representación",
+            "grafos_floyd": "Floyd",
         }
         crumbs = [LABELS.get(k, k) for k in self._history]
-        if self._current_view:
-            crumbs.append(LABELS.get(self._current_view.view_key, ""))
+        current_key = self._building_key
+        if current_key is None and self._current_view:
+            current_key = self._current_view.view_key
+        if current_key:
+            crumbs.append(LABELS.get(current_key, ""))
         return crumbs
